@@ -30,6 +30,17 @@ function rangeTitle(ws) {
   return a.getUTCMonth() === b.getUTCMonth() ? `${MON[a.getUTCMonth()]} ${a.getUTCDate()} – ${b.getUTCDate()}` : `${MON[a.getUTCMonth()]} ${a.getUTCDate()} – ${MON[b.getUTCMonth()]} ${b.getUTCDate()}`;
 }
 const byTime = list => [...list.filter(i => i.time).sort((x, y) => (x.time < y.time ? -1 : 1)), ...list.filter(i => !i.time)];
+// Start time typed into an item's text ("9-10 am", "4:30 am"), in minutes; needs am/pm so "Genesis 12:6" isn't a time.
+function textMin(text) {
+  const t = String(text || "").toLowerCase().replace(/[\u2013\u2014]/g, "-").replace(/\bnoon\b/g, "12:00 pm").replace(/\b([ap])\.m\.?/g, "$1m");
+  const toM = (h, m, mer) => { h = +h; m = +(m || 0); if (h > 12 || m > 59) return null; if (mer === "pm" && h !== 12) h += 12; if (mer === "am" && h === 12) h = 0; return h * 60 + m; };
+  let r = /(\d{1,2})(?::(\d{2}))?\s*(am|pm)?\s*(?:-|to)\s*(\d{1,2})(?::(\d{2}))?\s*(am|pm)\b/.exec(t);
+  if (r) { const end = toM(r[4], r[5], r[6]); let st = toM(r[1], r[2], r[3] || r[6]); if (st == null || end == null) return null; if (!r[3] && st > end) st = toM(r[1], r[2], "am"); return st; }
+  r = /(\d{1,2})(?::(\d{2}))?\s*(am|pm)\b/.exec(t);
+  return r ? toM(r[1], r[2], r[3]) : null;
+}
+// Items with a time in their text first, earliest first; the rest keep their order.
+const byTextTime = list => [...list.filter(i => textMin(i.text) != null).sort((x, y) => textMin(x.text) - textMin(y.text)), ...list.filter(i => textMin(i.text) == null)];
 
 // What each person chose to share: blocks and items they checked "BC" on, in time order.
 // Notes for a block: its events, objectives (with their tasks) and tasks, as Basecamp-friendly HTML.
@@ -38,7 +49,7 @@ function blockNotes(conts, split) {
   for (const c of conts) {
     const items = c.items || [];
     const evs = byTime(items.filter(i => i.kind === "event")), objs = items.filter(i => i.kind === "obj");
-    const tasks = items.filter(i => i.kind === "task" || !i.kind), convs = items.filter(i => i.kind === "conv"), brks = items.filter(i => i.kind === "break");
+    const tasks = byTextTime(items.filter(i => i.kind === "task" || !i.kind)), convs = items.filter(i => i.kind === "conv"), brks = items.filter(i => i.kind === "break");
     const mark = t => (t.done ? "✓ " : "");
     let h = split && c.mode ? `<div><strong>${esc(SHORT[c.mode])}</strong></div>` : "";
     if (evs.length) h += `<div><strong>Events</strong></div><ul>${evs.map(e => `<li>${e.time ? fmtTime(e.time) + " " : ""}${esc(e.text)}</li>`).join("")}</ul>`;

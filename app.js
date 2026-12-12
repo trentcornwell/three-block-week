@@ -94,9 +94,21 @@
   // Minutes after midnight for an event's "HH:MM" time, or a calendar row's timestamp.
   const evMin=ev=>{const m=/^(\d{1,2}):(\d{2})$/.exec(ev.time||"");return m?(+m[1])*60+(+m[2]):null};
   const calMin=r=>{const d=new Date(r.t);return d.getHours()*60+d.getMinutes()};
+  // A start time typed into an item's text, like "9-10 am", "7:30-9 am", "4:30 am", "Noon".
+  // Needs am/pm (or noon) so that Bible references such as "Genesis 12:6" are never read as times.
+  function textMin(text){
+    const s=String(text||"").toLowerCase().replace(/[\u2013\u2014]/g,"-").replace(/\bnoon\b/g,"12:00 pm").replace(/\b([ap])\.m\.?/g,"$1m");
+    const toM=(h,m,mer)=>{h=+h;m=+(m||0);if(h>12||m>59)return null;if(mer==="pm"&&h!==12)h+=12;if(mer==="am"&&h===12)h=0;return h*60+m};
+    let r=/(\d{1,2})(?::(\d{2}))?\s*(am|pm)?\s*(?:-|to)\s*(\d{1,2})(?::(\d{2}))?\s*(am|pm)\b/.exec(s);
+    if(r){const end=toM(r[4],r[5],r[6]);let st=toM(r[1],r[2],r[3]||r[6]);if(st==null||end==null)return null;if(!r[3]&&st>end)st=toM(r[1],r[2],"am");return st}
+    r=/(\d{1,2})(?::(\d{2}))?\s*(am|pm)\b/.exec(s);
+    return r?toM(r[1],r[2],r[3]):null;
+  }
   function listHTML(o,ids,readOnly,cal){
     const P=pris();
     const objs=o.items.filter(i=>i.kind==="obj"), tasks=o.items.filter(i=>i.kind!=="obj"&&i.kind!=="break"&&i.kind!=="event"&&i.kind!=="conv"), convs=o.items.filter(i=>i.kind==="conv"), events=o.items.filter(i=>i.kind==="event"), breaks=o.items.filter(i=>i.kind==="break");
+    const timedTasks=[...tasks,...convs].filter(t=>textMin(t.text)!=null);
+    const untimed=list=>list.filter(t=>textMin(t.text)==null);
     const del=readOnly?"":`<button class="del" data-act="del" aria-label="Remove">&times;</button>`;
     const brkHTML=bk=>{
       let when="1 hr";
@@ -112,10 +124,10 @@
     const evHTML=ev=>`<li class="it event" data-id="${ev.id}"${readOnly?"":` draggable="true"`}><span class="kic">${IC.event}</span>${ev.time?`<span class="tm">${fmtTime(ev.time)}</span>`:""}<span class="txt"${readOnly?"":` data-act="edit" tabindex="0"`}>${esc(ev.text)}</span>${shareBox(ev.share,readOnly)}${del}</li>`;
     const inId=`in-${ids}`, k=kindPref[inId]||"task";
     return `${breaks.length?`<ul class="items">${breaks.map(brkHTML).join("")}</ul>`:""}
-      ${timeline(events,cal||[],evHTML)}
+      ${timeline(events,cal||[],evHTML,timedTasks,t=>taskLI(t,readOnly,null))}
       ${objs.length?`<ul class="items">${objs.map(objHTML).join("")}</ul>`:""}
-      ${convs.length?`<ul class="items">${convs.map(t=>taskLI(t,readOnly,null)).join("")}</ul>`:""}
-      ${tasks.length?`<ul class="items">${tasks.map(t=>taskLI(t,readOnly,null)).join("")}</ul>`:""}
+      ${untimed(convs).length?`<ul class="items">${untimed(convs).map(t=>taskLI(t,readOnly,null)).join("")}</ul>`:""}
+      ${untimed(tasks).length?`<ul class="items">${untimed(tasks).map(t=>taskLI(t,readOnly,null)).join("")}</ul>`:""}
       ${!o.items.length&&readOnly?`<div class="empty">Nothing planned yet.</div>`:""}
       ${readOnly?"":`<div class="add${addOpen[inId]?" open":""}" data-in="${inId}">
         <button class="addbtn" type="button" data-act="addopen">+ Add…</button>
@@ -126,8 +138,9 @@
       </div>`}`;
   }
   // One time-ordered list: this block's timed events and its Google Calendar items together, then untimed events.
-  function timeline(events,cal,evHTML){
+  function timeline(events,cal,evHTML,timedTasks,taskHTML){
     const timed=[...events.filter(e=>evMin(e)!=null).map(e=>({m:evMin(e),h:evHTML(e)})),
+      ...(timedTasks||[]).map(t=>({m:textMin(t.text),h:taskHTML(t)})),
       ...cal.map(r=>({m:calMin(r),h:`<li class="it calrow"><span class="kic" aria-hidden="true">${IC.event}</span><span class="tm">${esc(r.time)}</span><span class="txt">${esc(r.title)}</span></li>`}))]
       .sort((a,b)=>a.m-b.m);
     const rest=events.filter(e=>evMin(e)==null).map(evHTML);
@@ -674,6 +687,7 @@
     form.innerHTML=`<input class="etext" type="text" aria-label="Text">
       ${!isEv?"":`<label class="etl">Time <span>(optional)</span><input class="etime" type="time" step="300" aria-label="Time (optional)"><button type="button" class="linkbtn" data-act="eclear">Clear</button></label>`}
       ${isObj&&P.length?`<select class="epri" aria-label="Weekly priority"><option value="">No weekly priority</option>${P.map((p,i)=>`<option value="${p.id}">P${i+1} · ${esc(p.text)}</option>`).join("")}</select>`:""}
+      ${isBrk?"":`<div class="erow eorder"><button type="button" data-act="eup" aria-label="Move up">↑ Move up</button><button type="button" data-act="edown" aria-label="Move down">↓ Move down</button></div>`}
       <select class="emove" aria-label="Move">${moveOptions(x.date,x.b)}</select>
       <div class="erow"><button class="primary" data-act="esave">Save</button><button data-act="ecancel">Cancel</button></div>`;
     row.replaceChildren(form); row.removeAttribute("draggable");
@@ -681,6 +695,43 @@
     if(form.querySelector(".epri")) form.querySelector(".epri").value=f.item.pri||"";
     if(form.querySelector(".etime")) form.querySelector(".etime").value=f.item.time||"";
     inp.focus(); inp.select();
+  }
+  // Which list an item shows in, so moving up/down swaps with a neighbour you can see.
+  function orderGroup(i,parent){
+    if(parent) return "sub";
+    const k=i.kind||"task";
+    if((k==="task"||k==="conv")&&textMin(i.text)!=null) return "timed";
+    if(k==="event") return evMin(i)!=null?"timed":"event";
+    return k;
+  }
+  function reorder(x,id,parent,dir){
+    const f=findItem(x.target,id,parent); if(!f||!f.item) return false;
+    const list=f.owner?f.owner.tasks:x.target.items;
+    const i=list.findIndex(t=>t.id===id), g=orderGroup(list[i],parent);
+    if(g==="timed") return false;
+    for(let j=i+dir;j>=0&&j<list.length;j+=dir){
+      if(orderGroup(list[j],parent)===g){const [it]=list.splice(i,1);list.splice(j,0,it);return true}
+    }
+    return false;
+  }
+  function placeBefore(x,id,beforeId,parent){
+    const f=findItem(x.target,id,parent); if(!f||!f.item) return false;
+    const list=f.owner?f.owner.tasks:x.target.items;
+    const i=list.findIndex(t=>t.id===id); if(i<0) return false;
+    const [it]=list.splice(i,1);
+    const j=list.findIndex(t=>t.id===beforeId);
+    list.splice(j<0?list.length:j,0,it); return true;
+  }
+  function reorderFromEdit(row,dir){
+    const x=ctx(row); if(!x) return;
+    const id=row.dataset.id, parent=row.dataset.parent;
+    const f=findItem(x.target,id,parent); if(!f||!f.item) return;
+    const txt=row.querySelector(".etext"); if(txt&&txt.value.trim()) f.item.text=txt.value.trim();
+    if(orderGroup(f.item,parent)==="timed"){setStatus("Items with a time stay in time order");return}
+    if(!reorder(x,id,parent,dir)){setStatus(dir<0?"Already at the top":"Already at the bottom");return}
+    saveDay(x.date); renderDay(x.date);
+    const sel=`.block[data-date="${x.date}"][data-b="${x.b}"] [data-id="${id}"]${parent?`[data-parent="${parent}"]`:""}`;
+    const again=weekEl.querySelector(sel+" .txt")||weekEl.querySelector(sel); if(again) openEdit(again);
   }
   function commitEdit(row){
     const x=ctx(row); const form=row.querySelector(".edit"); if(!x||!form) return;
@@ -707,6 +758,7 @@
     const act=t.dataset.act;
     if(act==="edit"){openEdit(t);return}
     if(act==="esave"){commitEdit(t.closest(".it"));return}
+    if(act==="eup"||act==="edown"){reorderFromEdit(t.closest(".it"),act==="eup"?-1:1);return}
     if(act==="eclear"){const i=t.closest(".edit").querySelector(".etime");if(i){i.value="";i.focus()}return}
     if(act==="ecancel"){t.closest(".it").replaceChildren();renderDay(x.date);return}
     if(act==="mode"){const v=t.dataset.modeV;
@@ -801,6 +853,13 @@
     const bEl=z.closest(".block"), h=z.classList.contains("half")?Number(z.dataset.h):null;
     if(dragBc){const it=dragBc;dragBc=null;z.classList.remove("drop");if(!ro()) bcAddToBlock(it,bEl.dataset.date,bEl.dataset.b,h);return}
     const s=dragSrc; dragSrc=null;
+    const over=e.target.closest&&e.target.closest("[data-id]");
+    const sameBox=bEl.dataset.date===s.date&&bEl.dataset.b===s.b&&(h??null)===(s.h??null);
+    if(over&&sameBox&&over.dataset.id!==s.id&&(over.dataset.parent||null)===(s.parent||null)){
+      z.classList.remove("drop"); const x=ctxAt(s.date,s.b,s.h);
+      if(placeBefore(x,s.id,over.dataset.id,s.parent)){saveDay(s.date);renderDay(s.date)}
+      return;
+    }
     moveItem(ctxAt(s.date,s.b,s.h),s.id,s.parent,bEl.dataset.date,bEl.dataset.b,h);
   });
 
