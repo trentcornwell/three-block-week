@@ -91,7 +91,10 @@
   const KSHORT={obj:"Objective",task:"Task",conv:"Talk",event:"Event"};
   const addOpen={};
   const KIND_PH={obj:"Add an objective",task:"Add a task",conv:"Add a conversation",event:"Add an event"};
-  function listHTML(o,ids,readOnly){
+  // Minutes after midnight for an event's "HH:MM" time, or a calendar row's timestamp.
+  const evMin=ev=>{const m=/^(\d{1,2}):(\d{2})$/.exec(ev.time||"");return m?(+m[1])*60+(+m[2]):null};
+  const calMin=r=>{const d=new Date(r.t);return d.getHours()*60+d.getMinutes()};
+  function listHTML(o,ids,readOnly,cal){
     const P=pris();
     const objs=o.items.filter(i=>i.kind==="obj"), tasks=o.items.filter(i=>i.kind!=="obj"&&i.kind!=="break"&&i.kind!=="event"&&i.kind!=="conv"), convs=o.items.filter(i=>i.kind==="conv"), events=o.items.filter(i=>i.kind==="event"), breaks=o.items.filter(i=>i.kind==="break");
     const del=readOnly?"":`<button class="del" data-act="del" aria-label="Remove">&times;</button>`;
@@ -109,7 +112,7 @@
     const evHTML=ev=>`<li class="it event" data-id="${ev.id}"${readOnly?"":` draggable="true"`}><span class="kic">${IC.event}</span>${ev.time?`<span class="tm">${fmtTime(ev.time)}</span>`:""}<span class="txt"${readOnly?"":` data-act="edit" tabindex="0"`}>${esc(ev.text)}</span>${shareBox(ev.share,readOnly)}${del}</li>`;
     const inId=`in-${ids}`, k=kindPref[inId]||"task";
     return `${breaks.length?`<ul class="items">${breaks.map(brkHTML).join("")}</ul>`:""}
-      ${events.length?`<ul class="items">${byTime(events).map(evHTML).join("")}</ul>`:""}
+      ${timeline(events,cal||[],evHTML)}
       ${objs.length?`<ul class="items">${objs.map(objHTML).join("")}</ul>`:""}
       ${convs.length?`<ul class="items">${convs.map(t=>taskLI(t,readOnly,null)).join("")}</ul>`:""}
       ${tasks.length?`<ul class="items">${tasks.map(t=>taskLI(t,readOnly,null)).join("")}</ul>`:""}
@@ -122,6 +125,18 @@
         </div>
       </div>`}`;
   }
+  // One time-ordered list: this block's timed events and its Google Calendar items together, then untimed events.
+  function timeline(events,cal,evHTML){
+    const timed=[...events.filter(e=>evMin(e)!=null).map(e=>({m:evMin(e),h:evHTML(e)})),
+      ...cal.map(r=>({m:calMin(r),h:`<li class="it calrow"><span class="kic" aria-hidden="true">${IC.event}</span><span class="tm">${esc(r.time)}</span><span class="txt">${esc(r.title)}</span></li>`}))]
+      .sort((a,b)=>a.m-b.m);
+    const rest=events.filter(e=>evMin(e)==null).map(evHTML);
+    const all=[...timed.map(x=>x.h),...rest];
+    return all.length?`<ul class="items">${all.join("")}</ul>`:"";
+  }
+  // Block types whose item list is hidden; their calendar items still show above the block.
+  const BODYLESS=["rest","travel"];
+  function calRows(date,b){ if(viewing!==me) return []; const c=calBy[date]; return (c&&c[b])||[] }
   function chipsHTML(mode,allowed,readOnly,label){
     return `<div class="types" role="group" aria-label="${label} type">${TYPES.filter(t=>allowed.includes(t[0])).map(([v,,short])=>
       `<button class="tg ${v}" data-act="mode" data-mode-v="${v}" aria-pressed="${mode===v}" ${readOnly?"disabled":""} title="${TYPE_NAME[v]}">${short}</button>`).join("")}</div>`;
@@ -153,9 +168,9 @@
     return `<div class="block${blk.share&&mode?" shared":""}" data-date="${date}" data-b="${b}" ${mode?`data-mode="${mode}"`:""}>
       <div class="bhead"><span class="bname">${label}</span>${mode?`<span class="bsep" aria-hidden="true">·</span><span class="btype"${readOnly?"":` data-act="chips" role="button" tabindex="0"`}>${TYPE_NAME[mode]||""}</span>`:""}${mode?shareBox(blk.share,readOnly,true):""}</div>
       ${chipsHTML(mode,TYPES.map(t=>t[0]),readOnly,label)}
-      ${calHTML(date,b)}
+      ${BODYLESS.includes(mode)?calHTML(date,b):""}
       <div class="bfill"><strong>${TYPE_NAME[mode]||""}</strong>${kept?`<small>${kept}</small>`:""}${readOnly?"":`<button type="button" class="chgbtn" data-act="chips">Change</button>`}${canSplit?`<button class="split-btn fillsplit" data-act="split">Split into two halves</button>`:""}</div>
-      <div class="bbody">${listHTML(blk,base,readOnly)}
+      <div class="bbody">${listHTML(blk,base,readOnly,BODYLESS.includes(mode)?[]:calRows(date,b))}
         ${canSplit?`<div><button class="split-btn" data-act="split">Split into two halves</button></div>`:""}
       </div>
     </div>`;
